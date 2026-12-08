@@ -70,6 +70,7 @@ namespace Serilog
 
             batchConfig ??= DefaultBatchOptions;
             var messageFormatter = GetFormatter(tokenKey, token, dataName, appName, facility, outputTemplate, messageIdPropertyName, sourceHost, severityMapping, formatter);
+            messageFormatter.MaxBytes = MaxUdpMessageBytes;
 
             var udpSink = new ResolvingSyslogUdpSink(host, port, messageFormatter, dnsTtl ?? TimeSpan.FromMinutes(1));
             var sink = new PeriodicBatchingSink(udpSink, batchConfig);
@@ -144,7 +145,10 @@ namespace Serilog
                 _ => throw new ArgumentOutOfRangeException(nameof(logEventLevel), $"The value {logEventLevel} is not a valid LogEventLevel.")
             };
 
-        private static ISyslogFormatter GetFormatter(
+        // IPv4 allows 65,507 bytes of UDP payload, keep some headroom.
+        private const int MaxUdpMessageBytes = 65_000;
+
+        private static BetterstackFormatter GetFormatter(
             string tokenKey,
             string token,
             string dataName,

@@ -84,7 +84,45 @@ namespace Serilog.Sinks.BetterStackSyslog
             var sd = RenderStructuredData(logEvent);
             var msg = RenderMessage(logEvent);
 
-            return $"<{priority}>1 {timestamp} {Host} {applicationName} {ProcessId} {messageId} {sd} {msg}";
+            var head = $"<{priority}>1 {timestamp} {Host} {applicationName} {ProcessId} {messageId} ";
+            var full = $"{head}{sd} {msg}";
+            if (MaxBytes is not { } max || Encoding.UTF8.GetByteCount(full) <= max)
+                return full;
+
+            // Too big to send. The properties usually repeat what is in the message, so keep them only while
+            // they leave at least half the room for the message; the token always stays.
+            var start = Encoding.UTF8.GetByteCount(head) + Encoding.UTF8.GetByteCount(sd) <= max / 2
+                ? $"{head}{sd} "
+                : $"{head}{tokenData} ";
+            var room = max - Encoding.UTF8.GetByteCount(start) - Encoding.UTF8.GetByteCount(TruncatedMarker);
+            return start + TruncateUtf8(msg, room) + TruncatedMarker;
+        }
+
+        internal const string TruncatedMarker = " [truncated]";
+
+        /// <summary>
+        /// Upper bound in UTF-8 bytes for a formatted message, or null for none. Set for UDP, where the OS refuses a
+        /// datagram over 65,507 bytes and the event would be lost.
+        /// </summary>
+        internal int? MaxBytes { get; set; }
+
+        private static string TruncateUtf8(string value, int maxBytes)
+        {
+            if (maxBytes <= 0)
+                return string.Empty;
+            // Each char is at least one byte, then shrink until it fits.
+            var length = Math.Min(value.Length, maxBytes);
+            while (length > 0)
+            {
+                var over = Encoding.UTF8.GetByteCount(value.Substring(0, length)) - maxBytes;
+                if (over <= 0)
+                    break;
+                length -= Math.Max(1, over / 3);
+            }
+            // Don't leave half a surrogate pair.
+            if (length > 0 && char.IsHighSurrogate(value[length - 1]))
+                length--;
+            return value.Substring(0, Math.Max(0, length));
         }
 
         /// <summary>
